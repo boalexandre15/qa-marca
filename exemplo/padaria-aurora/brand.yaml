@@ -1,0 +1,7 @@
+id: padaria-aurora
+colors:
+- {id: forno, name: Forno, hex: "#3B1F12"}
+- {id: farinha, name: Farinha, hex: "#FBF7EF"}
+restrictions:
+- {id: qa-logo, name: Logo até 24% da largura, check: logo_max_width, value: "0.24"}
+- {id: qa-margem, name: Logo a 64 px da borda, check: logo_min_margin, value: "64"}

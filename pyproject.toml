@@ -1,0 +1,22 @@
+[project]
+name = "qa-marca"
+version = "0.1.0"
+description = "Confere uma peça contra o kit da marca: cores, contraste sobre a foto, logo, margens, scrim e faixa sólida."
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = ["pyyaml>=6", "pillow>=9"]
+
+[project.scripts]
+qa-marca = "qamarca.cli:main"
+
+[project.urls]
+Repository = "https://github.com/boalexandre15/qa-marca"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qamarca"]
