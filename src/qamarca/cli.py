@@ -16,7 +16,7 @@ def main(argv=None):
     ap.add_argument("peca", help="arquivo .fig")
     ap.add_argument("--kit", required=True)
     ap.add_argument("--ignorar", action="append", default=[])
-    ap.add_argument("--descartar", action="append", default=[], help="camada ou página com este trecho no nome é versão velha")
+    ap.add_argument("--descartar", action="append", default=[], help="página ou camada de topo com esta marca no começo ou no fim do nome é versão velha")
     ap.add_argument("--sem-contraste", action="store_true")
     ap.add_argument("--json", action="store_true", help="relatório para mandar à Torre")
     a = ap.parse_args(argv)

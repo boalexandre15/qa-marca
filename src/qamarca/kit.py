@@ -9,6 +9,7 @@ import difflib
 import math
 import os
 import re
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 
@@ -35,6 +36,10 @@ FRACOES = {"logo_max_width", "logo_max_width_alone", "logo_max_width_other", "ph
 PIXELS = {"logo_min_margin", "text_min_margin", "logo_text_gap"}
 COM_TEXTO = {"logo_name", "layout_skip", "shared_colors"}
 CHAVES_DA_REGRA = ("check", "value", "hint")
+CHAVES_DO_QA = ("colors", "restrictions")
+CHAVES_DO_KIT = ("id", "sotaque", "bkit", "brand", "logo_rules", "layout", "voice", "imagery", "logos", "fonts",
+                 "components", "pieces", *CHAVES_DO_QA)
+SUFIXOS_COMUNS = {"co", "mais"}  # palavra solta demais: no caminho só vale a pasta ou arquivo inteiro, ou com a marca junto
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,9 @@ def _regra(r, id_marca):
 def marca_do_kit(kit, id_marca=""):
     """Paleta, cores proibidas e regras de um kit já carregado (dict)."""
     id_marca = kit["id"] if isinstance(kit.get("id"), str) and kit["id"] else id_marca
+    for k in kit:
+        if k not in CHAVES_DO_KIT and difflib.get_close_matches(str(k).lower(), CHAVES_DO_QA, 1, 0.75):
+            raise QAErro(f"kit {id_marca}: a chave '{k}' não existe; o certo é {' ou '.join(CHAVES_DO_QA)}")
     lista = _lista_de_dicts(kit, "colors", id_marca)
     cores = {}
     for c in lista:
@@ -183,26 +191,61 @@ def carregar(caminho):
     return kit
 
 
+def _mae(dados, pasta):
+    try:
+        bloco = carregar(os.path.join(dados, pasta)).get("brand")
+    except QAErro:
+        return ""
+    return bloco.get("parent", "") if isinstance(bloco, dict) else ""
+
+
 def submarcas(dados, marca):
-    """Pastas de submarca (marca-nome) dentro da pasta de kits."""
-    return sorted(d for d in os.listdir(dados) if d.startswith(marca + "-"))
+    """Pastas de submarca dentro da pasta de kits: marca-nome, ou kit que declara brand.parent: marca."""
+    return sorted(d for d in os.listdir(dados) if d.startswith(marca + "-") or (d != marca and _mae(dados, d) == marca))
+
+
+def _nome(marca, pasta):
+    return pasta[len(marca) + 1:] if pasta.startswith(marca + "-") else pasta
 
 
 def submarca(dados, marca, nome):
     """A submarca que corresponde ao nome dado, ou None."""
     alvo = chave(nome.replace("+", " mais"))
-    if alvo.startswith(chave(marca)) and alvo != chave(marca):  # "Marca Empresas" = submarca "empresas"
+    if alvo == chave(marca):
+        return None
+    if alvo.startswith(chave(marca)):  # "Marca Empresas" = submarca "empresas"
         alvo = alvo[len(chave(marca)):]
     if os.path.isdir(os.path.join(dados, f"{marca}-{alvo}")):
         return f"{marca}-{alvo}"
-    achadas = [d for d in submarcas(dados, marca) if alvo and alvo in chave(d[len(marca) + 1:])]
+    achadas = [d for d in submarcas(dados, marca) if alvo and alvo in chave(_nome(marca, d))]
     return achadas[0] if len(achadas) == 1 else None
 
 
+def _palavras(texto):
+    plano = unicodedata.normalize("NFKD", texto.replace("+", " mais ")).encode("ascii", "ignore").decode().lower()
+    return re.findall(r"[a-z0-9]+", plano)
+
+
+def _tem(palavras, nome):
+    """`nome` (lista de palavras) aparece inteiro, em uma ou mais palavras seguidas ("vila_da_serra", "VilaDaSerra"),
+    e o fim aceita número ("unique2"). Trecho dentro de uma palavra não vale ("co" em "comunicado")."""
+    alvo = re.compile(re.escape("".join(nome)) + r"\d*")
+    return any(alvo.fullmatch("".join(palavras[i:j])) for i in range(len(palavras)) for j in range(i + 1, len(palavras) + 1))
+
+
 def submarcas_no_caminho(dados, marca, caminho):
-    """Submarcas cujo nome aparece no caminho da peça."""
-    so = chave(caminho)
-    return [d for d in submarcas(dados, marca) if d[len(marca) + 1:].replace("-", "") in so]
+    """Submarcas cujo nome aparece, como palavra, numa pasta ou no nome do arquivo da peça."""
+    partes = [_palavras(p) for p in re.split(r"[/\\]", os.path.splitext(caminho)[0])]
+    achadas = []
+    for d in submarcas(dados, marca):
+        nome = _palavras(_nome(marca, d))
+        if len(nome) == 1 and nome[0] in SUFIXOS_COMUNS:
+            com_marca = _palavras(marca) + nome
+            if any(p == nome or _tem(p, com_marca) for p in partes):
+                achadas.append(d)
+        elif any(_tem(p, nome) for p in partes):
+            achadas.append(d)
+    return achadas
 
 
 def com_submarca(mae, filha):

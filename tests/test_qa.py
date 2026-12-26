@@ -30,6 +30,9 @@ KIT = {
 }
 
 
+ORIGENS = '{"0": [0, 0], "1": [0, 0]}'
+
+
 def cor(h, a=1):
     return {"r": int(h[1:3], 16), "g": int(h[3:5], 16), "b": int(h[5:7], 16), "a": a}
 
@@ -144,8 +147,9 @@ class TestQA(unittest.TestCase):
         self.assertIn("kit", codigos(conferir(nos, self.marca)))
 
     def test_versao_descartada_fica_fora(self):
-        nos = peca(no("0000.0000.0001", "A_ANTERIOR", "FRAME", w=10, h=10, f=[solido("#00FF00")]),
-                   no("0000.0000.0001.0000", "B", w=10, h=10, f=[solido("#00FF00")]))
+        nos = peca()
+        nos += [no("0000.0001", "FEED_ANTERIOR", "FRAME", x=-1200, f=[solido("#00FF00")]),
+                no("0000.0001.0000", "B", x=-1200, w=10, h=10, f=[solido("#00FF00")])]
         self.assertIn("cor", codigos(conferir(nos, self.marca)))
         self.assertTrue(conferir(nos, self.marca, opcoes=Opcoes(descartar=("_anterior",))).aprovado)
 
@@ -190,7 +194,7 @@ class TestQA(unittest.TestCase):
                 if escala == 1:
                     return subprocess.CompletedProcess(args, 1, "", "An image can hold at most 364500 pixels; this one would be 1080 by 1350")
                 Image.new("RGB", (int(1080 * escala), int(1350 * escala)), "#FFFFFF").save(args[-1])
-            return subprocess.CompletedProcess(args, 0, "", "")
+            return subprocess.CompletedProcess(args, 0, ORIGENS if args[0] == "eval" else "", "")
 
         with tempfile.NamedTemporaryFile(suffix=".fig") as fig, mock.patch.object(openpencil, "_rodar", rodar):
             self.assertEqual(codigos(conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))), ["contraste"])
@@ -208,17 +212,20 @@ class TestQA(unittest.TestCase):
         def falso(falha):
             def rodar(args, tempo):
                 if args[0] == "export":
-                    pagina, saida = args[args.index("--page") + 1], args[-1]
+                    pagina, saida = {"__qa0": "PECAS", "__qa1": "DOIS"}[args[args.index("--page") + 1]], args[-1]
                     arqs.append(pagina)
                     if falha != "export":
                         Image.new("RGB", (1080, 1350), "#000000" if pagina == "PECAS" else "#FFFFFF").save(saida)
-                return subprocess.CompletedProcess(args, 1 if args[0] == falha else 0, "", "quebrou")
+                return subprocess.CompletedProcess(args, 1 if args[0] == falha else 0, ORIGENS if args[0] == "eval" else "", "quebrou")
             return rodar
 
         with tempfile.NamedTemporaryFile(suffix=".fig") as fig:
             with mock.patch.object(openpencil, "_rodar", falso(None)):
                 r = conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))
             self.assertEqual((arqs, codigos(r)), (["PECAS", "DOIS"], ["contraste"]))
+            sem_origem = lambda args, tempo: subprocess.CompletedProcess(args, 0, "", "")
+            with mock.patch.object(openpencil, "_rodar", sem_origem), self.assertRaises(QAErro):
+                conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))
             for falha in ("eval", "export"):
                 with mock.patch.object(openpencil, "_rodar", falso(falha)), self.assertRaises(QAErro):
                     conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))

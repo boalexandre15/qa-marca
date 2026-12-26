@@ -45,7 +45,9 @@ restrictions:
 - {id: qa-margem, name: Texto a 48 px da borda, check: text_min_margin, value: "48"}
 ```
 
-`--descartar _ANTERIOR` deixa fora camadas e páginas de versão velha. Sem Pillow ou com o export falhando a peça não
+`--descartar _ANTERIOR` deixa fora a versão velha: página, ou camada direto na página (ou numa seção), com a marca
+como palavra no começo ou no fim do nome, ou abrindo um parêntese. Camada dentro de uma lâmina é conferida, porque sai na arte.
+`--ignorar NOME` tira a camada de todas as conferências. Sem Pillow ou com o export falhando a peça não
 passa (saída 2); `--sem-contraste` mede o resto e anota que o contraste não foi medido.
 
 ## Relatório para outro sistema
@@ -57,7 +59,10 @@ job, em "Enviar relatório do qa-marca".
 ## Limites
 
 - Lê peças `.fig` pelo CLI `openpencil`. Outro formato precisa de um leitor que entregue a lista de camadas (`regras.py`).
-- Regras de layout valem para lâminas de 1080 px de largura. Convenções de nome: `LOGO…`, `FOTO…`, `IMAGEM_A_GERAR`,
+- Regras de layout valem para lâminas de 1080 px de largura, também em altura fora dos formatos usuais. Submarca é o
+  kit `marca-nome` ou o que declara `brand.parent`; no caminho da peça, o nome dela precisa aparecer como palavra.
+- Contraste: o degradê só reprova quando nem a melhor parada passa (uma ponta fraca vira aviso); em texto de várias cores, cada tinta é medida onde as letras dela caem.
+- Texto preenchido com imagem sai como aviso: o contraste dele não é medido. Convenções de nome: `LOGO…`, `FOTO…`, `IMAGEM_A_GERAR`,
   página `KIT` para componentes.
 
 Testes: `python3 -m unittest discover tests`

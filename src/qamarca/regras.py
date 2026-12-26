@@ -1,7 +1,7 @@
 """As conferências. Entrada: a lista de camadas da peça (ver openpencil.py) e a Marca. Nada aqui lê disco.
 
 Camada: {id, n (nome), ty, z (ordem "0000.0001"), pai, pg (página), mc (componente), kit, x, y, w, h, o, v, fs, fw,
-f: [{t: "s"|"g"|"i", c: [{r, g, b, a}]}], s: [contornos]}
+f: [{t: "s"|"g"|"i", c: [{r, g, b, a}]}], s: [contornos], tr: [f de cada trecho], só em texto com cor por trecho}
 """
 import os
 import re
@@ -19,10 +19,10 @@ COMPONENTE = re.compile(r"^(LOGO_|_rotulo|_fundo|TEXTO/|SCRIM/|RODAPE/|MODELO[/_
 
 @dataclass
 class Opcoes:
-    ignorar: tuple = ()           # nomes (começo) de camadas fora das conferências, além de LOGO
+    ignorar: tuple = ()           # nomes (começo) de camadas fora das conferências
     layout: bool = True           # aplicar as regras de layout do kit (logo, margens, faixa)
     dica_pagina_kit: str = ""     # complemento da mensagem de peça montada na página KIT
-    descartar: tuple = ()         # trechos de nome: camada ou página com um deles é versão velha e sai da conferência
+    descartar: tuple = ()         # marcas de versão velha no nome de uma página ou camada de topo (ver descartada)
 
 
 CORRIGIR = {
@@ -78,32 +78,55 @@ class Peca:
     camadas: list
     na_pagina_kit: list
     tem_kit: bool
-    ignoradas: set
+    ignoradas: set          # logos e nomes de --ignorar: fora de cor, foto e faixa
     de_componente: set
+    logos: set = field(default_factory=set)
+    fora: set = field(default_factory=set)      # só o que veio de --ignorar: fora de tudo
+    velhas: set = field(default_factory=set)    # versão velha descartada (o contraste esconde antes de exportar)
+
+
+def descartada(nome, marcas):
+    """A marca precisa ser uma palavra no começo ou no fim do nome, ou abrir um parêntese: "FEED_ANTERIOR", "Descartados 2",
+    "KIT (DESCARTADA, fora do padrão)"; não "Lixo descartado no lugar certo"."""
+    for m in marcas:
+        miolo = re.escape(m.strip(" _-").upper())
+        if not miolo:
+            continue
+        palavra = miolo + r"(?:O|A|OS|AS)?" if miolo.endswith("AD") else miolo
+        if re.search(rf"(?:^[\W_]*|[(\[]\s*){palavra}(?![^\W\d_])|(?<![^\W_]){palavra}(?:[\W_]*V?\d+)?[\W_]*$", nome.upper()):
+            return True
+    return False
 
 
 def preparar(nos, opcoes=Opcoes()):
-    fora_de_uso = tuple(p.upper() for p in opcoes.descartar)
-    velhas = set()
+    velhas, ocultas, containers = set(), set(), set()
     lidos = []
     for n in nos:
-        if fora_de_uso and (n["pai"] in velhas or any(p in n["n"].upper() or p in n["pg"].upper() for p in fora_de_uso)):
+        topo = n["pai"] is None or n["pai"] in containers  # página, ou camada direto nela (ou numa seção)
+        if n["ty"] in ("CANVAS", "PAGE", "SECTION") or n["z"].count(".") == 0:
+            containers.add(n["id"])
+        if n["pai"] in velhas or (topo and (descartada(n["n"], opcoes.descartar) or descartada(n["pg"], opcoes.descartar))):
             velhas.add(n["id"])
-        elif n["v"]:
+        elif not n["v"] or n["pai"] in ocultas:
+            ocultas.add(n["id"])  # pai oculto oculta os filhos
+        else:
             lidos.append(n)
     raiz_kit = {n["z"] for n in lidos if n["pg"] == "KIT" and n["z"].count(".") == 1 and COMPONENTE.match(n["n"])}
     # página "KIT" só é biblioteca quando tem componente do kit; senão é um entregável com esse nome
     biblioteca = bool(raiz_kit) or any(n["pg"] == "KIT" and n.get("kit") for n in lidos)
     no_kit = [n for n in lidos if biblioteca and n["pg"] == "KIT" and n["z"].count(".") == 1 and not COMPONENTE.match(n["n"])]
     camadas = [n for n in lidos if not biblioteca or n["pg"] != "KIT" or (n["z"].count(".") >= 1 and n["z"][:9] not in raiz_kit)]
-    pref = tuple(p.upper() for p in ["LOGO", *opcoes.ignorar])
-    fora, em_inst = set(), set()
+    pref = tuple(p.upper() for p in opcoes.ignorar)
+    nomeada = lambda n, p: bool(p) and (n["n"].upper().startswith(p) or (n.get("mc") or "").upper().startswith(p))
+    logos, fora, em_inst = set(), set(), set()
     for n in camadas:
-        if n["n"].upper().startswith(pref) or (n.get("mc") or "").upper().startswith(pref) or n["pai"] in fora:
+        if nomeada(n, pref) or n["pai"] in fora:
             fora.add(n["id"])
+        elif nomeada(n, ("LOGO",)) or n["pai"] in logos:
+            logos.add(n["id"])
         if n["ty"] == "INSTANCE" or n.get("kit") or n["pai"] in em_inst:
             em_inst.add(n["id"])
-    return Peca(camadas, no_kit, biblioteca, fora, em_inst)
+    return Peca(camadas, no_kit, biblioteca, logos | fora, em_inst, logos, fora, velhas)
 
 
 def area(a, b):
@@ -113,10 +136,23 @@ def area(a, b):
 
 
 def laminas(camadas):
-    frames = [n for n in camadas if n["ty"] == "FRAME" and (round(n["w"]), round(n["h"])) in FORMATOS]
-    if not frames:
-        frames = [n for n in camadas if n["ty"] == "FRAME" and not any(k["pai"] == n["id"] and k["ty"] == "FRAME" for k in camadas)]
-    return frames
+    """Os frames que são lâmina: os de formato conhecido (sem nenhum, os que não têm frame dentro) e os de 1080 de
+    largura mais externos, em qualquer altura. Um frame solto dentro não toma o lugar da lâmina de 1080."""
+    frames = [n for n in camadas if n["ty"] == "FRAME"]
+    conhecida = [n for n in frames if (round(n["w"]), round(n["h"])) in FORMATOS]
+    largas = [n for n in frames if n in conhecida or (round(n["w"]) == 1080 and n["h"] >= 566)]
+    dentro = lambda n, de: any(n["z"].startswith(m["z"] + ".") for m in de)
+    externas = [n for n in largas if not dentro(n, largas)]
+    folhas = [] if conhecida else [n for n in frames if not dentro(n, largas)
+                                   and not any(k["pai"] == n["id"] and k["ty"] == "FRAME" for k in camadas)
+                                   and not any(m["z"].startswith(n["z"] + ".") for m in largas)]
+    escolhidas = {n["z"] for n in conhecida + externas + folhas}
+    return [n for n in frames if n["z"] in escolhidas]
+
+
+def tintas(n):
+    """As pinturas visíveis da camada. Em texto com cor por trecho, valem as dos trechos, não a base."""
+    return [f for t in n["tr"] for f in t] if n.get("tr") else n["f"]
 
 
 def cores(peca, marca, rel):
@@ -124,8 +160,9 @@ def cores(peca, marca, rel):
     for n in peca.camadas:
         if n["id"] in peca.ignoradas or n["n"].upper().startswith("IMAGEM_A_GERAR"):
             continue
-        for c in [c for f in n["f"] if f["t"] in "sg" for c in f["c"]] + n["s"]:
-            if c["a"] == 0 and any(f["t"] == "g" for f in n["f"]):
+        pinturas = tintas(n)
+        for c in [c for f in pinturas if f["t"] in "sg" for c in f["c"]] + n["s"]:
+            if c["a"] == 0 and any(f["t"] == "g" for f in pinturas):
                 continue
             usadas.setdefault(hexa(c), []).append(n["n"])
     for h, onde in sorted(usadas.items(), key=lambda x: -len(x[1])):
@@ -190,7 +227,7 @@ def layout(peca, marca, rel, arquivo):
         fx, fy, fw, fh = fr["x"], fr["y"], fr["w"], fr["h"]
         dentro = [n for n in peca.camadas if n["z"].startswith(fr["z"] + ".")]
         margem = lambda n: min(n["x"] - fx, fx + fw - n["x"] - n["w"], n["y"] - fy, fy + fh - n["y"] - n["h"])
-        logos = [n for n in dentro if n["id"] in peca.ignoradas and n["pai"] not in peca.ignoradas]
+        logos = [n for n in dentro if n["id"] in peca.logos and n["pai"] not in peca.logos]
         textos = [n for n in dentro if n["ty"] == "TEXT" and n["id"] not in peca.ignoradas and n["w"] > 2]
         fotos = [n for n in dentro if n["id"] not in peca.ignoradas and n["w"] * n["h"] >= 0.15 * fw * fh
                  and (any(f["t"] == "i" for f in n["f"]) or FOTO_NOME.match(n["n"]))]
@@ -245,7 +282,7 @@ def conferir(nos, marca, arquivo="", opcoes=Opcoes(), contraste=None):
     if opcoes.layout:
         layout(peca, marca, rel, arquivo)
     if peca.tem_kit:
-        soltos = sorted({n["n"] for n in peca.camadas if n["id"] not in peca.de_componente and (n["ty"] == "TEXT" or n["n"].upper().startswith("LOGO"))})
+        soltos = sorted({n["n"] for n in peca.camadas if n["id"] not in peca.de_componente and n["id"] not in peca.fora and (n["ty"] == "TEXT" or n["n"].upper().startswith("LOGO"))})
         if soltos:
             rel.aviso("kit", "", f"fora do kit (não é cópia do KIT): {', '.join(soltos[:6])}; usar a instância do componente")
     if contraste:
