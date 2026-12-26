@@ -39,6 +39,7 @@ CHAVES_DA_REGRA = ("check", "value", "hint")
 CHAVES_DO_QA = ("colors", "restrictions")
 CHAVES_DO_KIT = ("id", "sotaque", "bkit", "brand", "logo_rules", "layout", "voice", "imagery", "logos", "fonts",
                  "components", "pieces", *CHAVES_DO_QA)
+PROIBICAO = re.compile(r"\b(nunca|n[ãa]o|proibid[oa]|evitar|jamais|never)\b", re.I)
 SUFIXOS_COMUNS = {"co", "mais"}  # palavra solta demais: no caminho só vale a pasta ou arquivo inteiro, ou com a marca junto
 
 
@@ -56,6 +57,7 @@ class Marca:
     proibidas: dict = field(default_factory=dict)  # HEX -> motivo
     regras: dict = field(default_factory=dict)     # check -> Regra
     herdadas: list = field(default_factory=list)   # HEX que as submarcas herdam
+    condicionais: dict = field(default_factory=dict)  # HEX da paleta que uma restrição proíbe em algum uso -> motivo
 
     def numero(self, check, padrao=None):
         r = self.regras.get(check)
@@ -139,7 +141,7 @@ def marca_do_kit(kit, id_marca=""):
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", h):
             raise QAErro(f"kit {id_marca}: a cor '{_rotulo(c)}' tem hex inválido '{h[:20]}' (use #RRGGBB)")
         cores[h.upper()] = f"{_texto(c, 'name', id_marca) or _texto(c, 'id', id_marca)}. {_texto(c, 'usage', id_marca)}"[:90]
-    proib, regras = {}, {}
+    proib, condicionais, regras = {}, {}, {}
     for r in _lista_de_dicts(kit, "restrictions", id_marca):
         nome = _texto(r, "name", id_marca)
         regra = _regra(r, id_marca)
@@ -152,11 +154,13 @@ def marca_do_kit(kit, id_marca=""):
             h = "#" + m.group(1).upper()
             if h not in cores or "fora do logo" in nome.lower():
                 proib[h] = nome[:120]
+            elif PROIBICAO.search(nome):  # da paleta, mas com ressalva de uso: o QA não sabe o uso, só avisa
+                condicionais[h] = nome[:120]
     for h in proib:
         cores.pop(h, None)
     herda = {x.strip() for x in regras["shared_colors"].valor.split(",")} if "shared_colors" in regras else set()
     herdadas = [c["hex"].upper() for c in lista if c.get("id") in herda and c.get("hex")]
-    return Marca(id_marca, cores, proib, regras, herdadas)
+    return Marca(id_marca, cores, proib, regras, herdadas, condicionais)
 
 
 def carregar(caminho):
@@ -252,4 +256,5 @@ def com_submarca(mae, filha):
     """Cores da submarca mais as que ela herda da marca-mãe (branco e shared_colors). Regras seguem as da mãe."""
     herdadas = {"#FFFFFF"} | set(mae.herdadas)
     neutros = {h: f for h, f in mae.cores.items() if h in herdadas}
-    return Marca(filha.id, {**neutros, **filha.cores}, {**mae.proibidas, **filha.proibidas}, {**mae.regras, **filha.regras}, mae.herdadas)
+    return Marca(filha.id, {**neutros, **filha.cores}, {**mae.proibidas, **filha.proibidas}, {**mae.regras, **filha.regras},
+                 mae.herdadas, {**mae.condicionais, **filha.condicionais})

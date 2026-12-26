@@ -222,7 +222,7 @@ class TestQA(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".fig") as fig:
             with mock.patch.object(openpencil, "_rodar", falso(None)):
                 r = conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))
-            self.assertEqual((arqs, codigos(r)), (["PECAS", "DOIS"], ["contraste"]))
+            self.assertEqual((list(dict.fromkeys(arqs)), codigos(r)), (["PECAS", "DOIS"], ["contraste"]))
             sem_origem = lambda args, tempo: subprocess.CompletedProcess(args, 0, "", "")
             with mock.patch.object(openpencil, "_rodar", sem_origem), self.assertRaises(QAErro):
                 conferir(nos, self.marca, contraste=openpencil.contraste_do_fig(fig.name))

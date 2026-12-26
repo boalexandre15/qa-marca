@@ -84,42 +84,64 @@ return JSON.stringify(origem);
 """
 
 
-# Onde caem as letras de cada tinta, num texto de várias: pinta só o grupo K e compara com a imagem sem texto.
-MASCARA_JS = r"""
-const textos=TEXTOS;
+# Os textos medidos, opacos (e os pais também: a opacidade real entra na conta). Com TINTA, pinta só o grupo K
+# dessa cor: preto e branco dão a cobertura das letras sem depender do fundo. Sem TINTA, fica a tinta real.
+LETRAS_JS = r"""
+const textos=TEXTOS, tinta=TINTA;
 for(const p of figma.root.children) p.findAll(x=>x.type==='TEXT'&&textos[x.id]).forEach(t=>{
-  const [grupos, visivel]=textos[t.id];
-  const trechos=t.getStyledTextSegments(['fills']);
+  if(tinta){ const grupos=textos[t.id], trechos=t.getStyledTextSegments(['fills']), cheia={type:'SOLID',color:tinta};
+    t.fills=[cheia];  // texto só com contorno não tem base para o trecho pintar
+    trechos.forEach((s,i)=>t.setRangeFills(s.start,s.end,[(grupos[i]||0)===K?cheia:{...cheia,opacity:0}])); }
   t.strokes=[]; t.effects=[];
-  trechos.forEach((s,i)=>t.setRangeFills(s.start,s.end,grupos[i]===K?[{type:'SOLID',color:{r:1,g:0,b:1}}]:[]));
-  t.opacity=visivel;
+  for(let n=t;n&&n.type!=='CANVAS'&&n.type!=='PAGE';n=n.parent) n.opacity=1;
 });
 return 1;
 """
 
 
-def _mascaras(d, tmp, peca, indice, pagina, escala, fundo):
-    """Uma máscara por grupo de tinta, nos textos da página com mais de uma. [] = nenhum texto assim."""
+def _exportar(arq, pagina, escala, png):
+    return _rodar(["export", arq, "--format", "png", "--scale", str(escala), "--page", pagina, "-o", png], 600)
+
+
+def _letras(d, tmp, peca, fundos):
+    """Para cada página de `fundos` {índice: (imagem, escala)}: as máscaras e os pretos por grupo de tinta e, se há
+    degradê, a imagem com a tinta real."""
     from PIL import Image, ImageChops
-    varios = {t["id"]: (grupos_de_tinta(t)[1], t["o"]) for t in textos_da_peca(peca, indice) if len(grupos_de_tinta(t)[0]) > 1}
-    mascaras = []
-    for k in range(max((max(g) + 1 for g, _ in varios.values()), default=0)):
-        copia, png = os.path.join(d, "m.fig"), os.path.join(d, "m.png")
+    textos = {t["id"]: t for i in fundos for t in textos_da_peca(peca, i)}
+    grupos = {i: grupos_de_tinta(t)[1] for i, t in textos.items()}
+    total = max((max(g, default=0) + 1 for g in grupos.values()), default=0)
+    degrade = any(f["t"] == "g" for t in textos.values() for trecho in grupos_de_tinta(t)[0] for f in trecho)
+
+    def variante(k, tinta):
+        copia = os.path.join(d, "m.fig")
         shutil.copy2(tmp, copia)
-        codigo = MASCARA_JS.replace("TEXTOS", json.dumps(varios)).replace("===K?", f"==={k}?")
+        codigo = (LETRAS_JS.replace("TEXTOS", json.dumps(grupos)).replace("TINTA", json.dumps(tinta))
+                  .replace("===K?", f"==={k}?"))
         r = _rodar(["eval", copia, "-w", "--code", codigo], 300)
-        if not r.returncode:
-            r = _rodar(["export", copia, "--format", "png", "--scale", str(escala), "--page", pagina, "-o", png], 600)
-        if r.returncode or not os.path.exists(png):
-            raise QAErro(f"contraste não medido: máscara do texto de várias cores falhou: {(r.stderr or r.stdout)[-300:]}")
-        imagem = Image.open(png).convert("RGB")
-        if imagem.size != fundo.size:
-            raise QAErro("contraste não medido: a máscara do texto de várias cores saiu em outro tamanho")
-        difere = ImageChops.difference(imagem, fundo)
-        r_, g_, b_ = difere.split()
-        mascaras.append(ImageChops.lighter(ImageChops.lighter(r_, g_), b_).point(lambda v: 255 if v > 24 else 0))
-        os.remove(png)
-    return mascaras
+        imagens = {}
+        for i, (fundo, escala) in fundos.items():
+            png = os.path.join(d, "m.png")
+            if not r.returncode:
+                r = _exportar(copia, f"__qa{int(i)}", escala, png)
+            if r.returncode or not os.path.exists(png):
+                raise QAErro(f"contraste não medido: máscara das letras falhou: {(r.stderr or r.stdout)[-300:]}")
+            # o canto de cima é o marco, igual ao do fundo; o outro lado é acertado pelo tamanho dele
+            imagens[i] = Image.open(png).convert("RGB").crop((0, 0, *fundo.size))
+            os.remove(png)
+        return imagens
+
+    saida = {i: {"mascaras": [], "pretos": [], "pintado": None} for i in fundos}
+    for k in range(total):
+        preto = variante(k, {"r": 0, "g": 0, "b": 0})
+        branco = variante(k, {"r": 1, "g": 1, "b": 1})
+        for i in fundos:
+            r_, g_, b_ = ImageChops.difference(branco[i], preto[i]).split()
+            saida[i]["mascaras"].append(ImageChops.lighter(ImageChops.lighter(r_, g_), b_))
+            saida[i]["pretos"].append(preto[i])
+    if degrade:
+        for i, imagem in variante(0, None).items():
+            saida[i]["pintado"] = imagem
+    return saida
 
 
 def contraste_do_fig(fig):
@@ -144,18 +166,21 @@ def contraste_do_fig(fig):
                 origens = {p: tuple(origens[str(int(p))]) for p in paginas}
             except (json.JSONDecodeError, KeyError, TypeError):
                 raise QAErro(f"contraste não medido: openpencil eval sem a origem das páginas: {(r.stderr or r.stdout)[-300:]}") from None
+            fundos = {}
             for i, indice in enumerate(paginas):
                 nome = next(n["pg"] for n in peca.camadas if n["z"].split(".")[0] == indice)
                 pagina = f"__qa{int(indice)}"  # nome único: o export escolhe a página pelo nome
                 png = os.path.join(d, f"{i}.png")
                 escala = 1
-                r = _rodar(["export", tmp, "--format", "png", "--scale", "1", "--page", pagina, "-o", png], 600)
+                r = _exportar(tmp, pagina, 1, png)
                 cabe = _escala_que_cabe(f"{r.stderr or ''}{r.stdout or ''}") if r.returncode else None
                 if cabe:  # livro ou apresentação: o fundo se mede igual numa imagem menor
                     escala = round(cabe, 3)
-                    r = _rodar(["export", tmp, "--format", "png", "--scale", str(escala), "--page", pagina, "-o", png], 600)
+                    r = _exportar(tmp, pagina, escala, png)
                 if r.returncode or not os.path.exists(png):
                     raise QAErro(f"contraste não medido: export da página {nome} falhou: {(r.stderr or r.stdout)[-300:]}")
-                fundo = Image.open(png).convert("RGB")
-                medir(peca, fundo, rel, indice, escala, origens[indice], _mascaras(d, tmp, peca, indice, pagina, escala, fundo))
+                fundos[indice] = (Image.open(png).convert("RGB"), escala)
+            letras = _letras(d, tmp, peca, fundos)
+            for indice, (fundo, escala) in fundos.items():
+                medir(peca, fundo, rel, indice, escala, origens[indice], **letras[indice])
     return passo

@@ -15,7 +15,7 @@ sys.path.insert(0, AQUI)
 
 from qamarca import Opcoes, QAErro, conferir, marca_do_kit  # noqa: E402
 from qamarca.cli import main  # noqa: E402
-from qamarca.kit import submarca, submarcas, submarcas_no_caminho  # noqa: E402
+from qamarca.kit import com_submarca, submarca, submarcas, submarcas_no_caminho  # noqa: E402
 from qamarca.regras import descartada  # noqa: E402
 from test_qa import KIT, codigos, no, peca, solido  # noqa: E402
 
@@ -72,6 +72,18 @@ class TestRegras(unittest.TestCase):
         self.assertTrue(conferir(topo, self.marca, opcoes=descartar).aprovado)
         secao = peca() + [no("0000.0001", "VERSOES", "SECTION"), no("0000.0001.0000", "FEED_ANTERIOR", "FRAME", f=verde)]
         self.assertTrue(conferir(secao, self.marca, opcoes=descartar).aprovado)
+
+    def test_hex_da_paleta_com_restricao_de_uso_avisa(self):
+        kit = {**KIT, "restrictions": [{"id": "x", "name": "Nunca usar o amarelo #F2C14E fora de peça da linha Café"}]}
+        marca = marca_do_kit(kit)
+        self.assertIn("#F2C14E", marca.cores)
+        nos = peca(no("0000.0000.0001", "SELO", w=10, h=10, f=[solido("#F2C14E")]))
+        filha = com_submarca(marca, marca_do_kit({"id": "cafe", "colors": []}))
+        rel = conferir(nos, marca)
+        self.assertTrue(rel.aprovado)
+        self.assertEqual([(a.codigo, a.nivel) for a in rel.achados if "restrição" in a.mensagem], [("cor", "aviso")])
+        self.assertEqual(filha.condicionais, marca.condicionais)
+        self.assertEqual(conferir(peca(), marca).avisos, [])
 
     def test_chave_de_topo_digitada_errada(self):
         for chave in ("restriction", "Restrictions", "color"):
@@ -170,6 +182,43 @@ class TestNoArquivo(unittest.TestCase):
     def test_degrade_com_uma_ponta_fraca_so_avisa(self):
         rc, achados = self.rodar("t.fills=[{type:'GRADIENT_LINEAR',gradientStops:[{color:{...claro.color,a:1},position:0},"
                                  "{color:{...fundo.color,a:1},position:1}],gradientTransform:[[1,0,0],[0,1,0]]}]")
+        self.assertEqual((rc, [(a["codigo"], a["nivel"]) for a in achados]), (0, [("contraste", "aviso")]), achados)
+
+    def degrade(self, *paradas):
+        lista = ",".join(f"{{color:{{...{c}.color,a:1}},position:{p}}}" for c, p in paradas)
+        return f"t.fills=[{{type:'GRADIENT_LINEAR',gradientStops:[{lista}],gradientTransform:[[1,0,0],[0,1,0]]}}];"
+
+    def test_degrade_quase_todo_invisivel(self):
+        self.reprova_contraste(self.degrade(("fundo", 0), ("fundo", 0.33), ("fundo", 0.66), ("fundo", 0.99), ("claro", 1)))
+
+    def test_degrade_camuflado_nas_duas_metades(self):
+        # cada metade do degradê cai sobre a cor igual à dela
+        self.reprova_contraste("caixa(feed,t.x+t.width/2,t.y-10,t.width/2+20,t.height+20,claro,'BLOCO');feed.appendChild(t);"
+                               + self.degrade(("fundo", 0), ("fundo", 0.49), ("claro", 0.51), ("claro", 1)))
+
+    def test_degrade_legivel_onde_cai_passa(self):
+        rc, achados = self.rodar("caixa(feed,t.x+t.width/2,t.y-10,t.width/2+20,t.height+20,claro,'BLOCO');feed.appendChild(t);"
+                                 + self.degrade(("claro", 0), ("claro", 0.49), ("fundo", 0.51), ("fundo", 1)))
+        self.assertEqual((rc, [a["nivel"] for a in achados]), (0, ["aviso"]), achados)
+
+    def test_duas_tintas_em_grupo_quase_transparente(self):
+        self.reprova_contraste("t.setRangeFills(0,3,[{...claro,opacity:0.99}]);"
+                               "const g=caixa(feed,0,0,1080,1350,fundo,'GRUPO');g.fills=[];g.appendChild(t);g.opacity=0.08")
+
+    def test_texto_coberto_nao_passa_calado(self):
+        rc, achados = self.rodar("caixa(feed,t.x-10,t.y-10,t.width+20,t.height+20,fundo,'TAMPA')")
+        self.assertIn("letras não localizadas", " ".join(a["mensagem"] for a in achados))
+
+    def test_bloco_so_na_sobra_da_caixa_nao_reprova(self):
+        # caixa bem mais larga que as letras: o bloco claro na sobra vazia não tem letra em cima
+        self.passa("t.textAutoResize='NONE';t.resize(t.width+500,t.height);"
+                   "caixa(feed,t.x+t.width-300,t.y,300,t.height,claro,'BLOCO');feed.appendChild(t)")
+
+    def test_placeholder_so_rebaixa_o_texto_sobre_ele(self):
+        # o IMAGEM_A_GERAR está em outra lâmina: o texto ilegível desta continua erro
+        self.reprova_contraste("t.fills=[fundo];caixa(p,1200,0,1080,1350,fundo,'FEED2');"
+                               "const f=p.findOne(n=>n.name==='FEED2');caixa(f,0,0,1080,600,fundo,'IMAGEM_A_GERAR 01')")
+        rc, achados = self.rodar("t.fills=[fundo];caixa(feed,0,0,1080,1350,fundo,'IMAGEM_A_GERAR 01');feed.appendChild(t)")
         self.assertEqual((rc, [(a["codigo"], a["nivel"]) for a in achados]), (0, [("contraste", "aviso")]), achados)
 
     def test_cor_e_contraste_por_trecho(self):

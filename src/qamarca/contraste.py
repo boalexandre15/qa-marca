@@ -4,6 +4,9 @@ A cor do texto é a que aparece: os preenchimentos empilhados (ou o contorno, se
 degradê e cada trecho, com o alfa da tinta e a opacidade da camada e dos pais compostos sobre o fundo.
 """
 from .cores import lum
+from .regras import area
+
+FOLGA = 2  # px em volta das letras onde o fundo também conta
 
 
 def _na_pagina(n, pagina):
@@ -43,14 +46,42 @@ def grupos_de_tinta(t):
     return tintas, de
 
 
-def medir(peca, imagem, rel, pagina, escala=1, origem=None, mascaras=()):
+def _pixels(imagem):
+    return list(getattr(imagem, "get_flattened_data", imagem.getdata)())
+
+
+def _letras(mascara, box):
+    """Onde caem as letras dentro da caixa, com a folga em volta."""
+    from PIL import ImageFilter
+    largo = mascara.crop((box[0] - FOLGA, box[1] - FOLGA, box[2] + FOLGA, box[3] + FOLGA))
+    largo = largo.point(lambda v: 255 if v > 24 else 0).filter(ImageFilter.MaxFilter(2 * FOLGA + 1))
+    return largo.crop((FOLGA, FOLGA, largo.width - FOLGA, largo.height - FOLGA))
+
+
+def _fracao_ilegivel(box, cobertura, preto, pintado, fundo, opacidade, minimo):
+    """Fração do miolo das letras abaixo do mínimo, com a cor que o degradê pinta em cada ponto.
+    `pintado - preto`, dividido pela cobertura, devolve a tinta mesmo na borda suavizada."""
+    cob = _pixels(cobertura.crop(box))
+    teto = max(cob)
+    ruins = total = 0
+    for c, p, q, f in zip(cob, _pixels(preto.crop(box)), _pixels(pintado.crop(box)), _pixels(fundo.crop(box))):
+        if c <= 24 or c < 0.6 * teto:
+            continue
+        cor = [b + (min(255, max(0, (y - x) * 255 / c)) - b) * opacidade for x, y, b in zip(p, q, f)]
+        total += 1
+        ruins += _razao(cor, f) < minimo
+    return ruins / total if total else 0
+
+
+def medir(peca, imagem, rel, pagina, escala=1, origem=None, mascaras=None, pretos=(), pintado=None):
     """`imagem`: PIL.Image da página, sem os textos, exportada na `escala` dada. `origem`: o ponto da página que caiu
-    no canto da imagem (padrão: o canto das camadas de topo). `mascaras[k]`: onde caem as letras do grupo de tinta k
-    nos textos de mais de uma tinta (sem máscara, vale a caixa inteira do texto)."""
+    no canto da imagem (padrão: o canto das camadas de topo). `mascaras[k]`: a cobertura (imagem "L") das letras do
+    grupo de tinta k; sem máscaras, vale a caixa inteira do texto. `pintado` (os textos com a tinta real) e `pretos[k]`
+    (o grupo k em preto) servem para medir o degradê onde cada pixel cai."""
     textos = textos_da_peca(peca, pagina)
     if not textos:
         return
-    provisorio = any(n["n"].upper().startswith("IMAGEM_A_GERAR") and _na_pagina(n, pagina) for n in peca.camadas)
+    provisorios = [n for n in peca.camadas if n["n"].upper().startswith("IMAGEM_A_GERAR") and _na_pagina(n, pagina)]
     if origem is None:
         raiz = [n for n in peca.camadas if _na_pagina(n, pagina) and n["z"].count(".") == 1]
         origem = (min(n["x"] for n in raiz), min(n["y"] for n in raiz))
@@ -69,17 +100,23 @@ def medir(peca, imagem, rel, pagina, escala=1, origem=None, mascaras=()):
             rel.aviso("contraste", t["n"], f"{t['n']}: texto invisível (opacidade 0), contraste não medido")
             continue
         meio = (max(1, (box[2] - box[0]) // 2), max(1, (box[3] - box[1]) // 2))
-        rec = im.crop(box).resize(meio)
-        px = list(getattr(rec, "get_flattened_data", rec.getdata)())
+        px = _pixels(im.crop(box).resize(meio))
         tintas = grupos_de_tinta(t)[0]
-        razoes, fracas = [], []  # `fracas`: inclui a pior parada dos degradês, que só avisa
+        areas = []  # por tinta, os pixels do fundo atrás das letras dela; vazio = a caixa inteira
+        if mascaras is not None:
+            for k in range(len(tintas)):
+                letras = _letras(mascaras[k], box).resize(meio) if k < len(mascaras) else None
+                areas.append([p for p, v in zip(px, _pixels(letras)) if v] if letras else [])
+            if not any(areas):
+                rel.aviso("contraste", t["n"], f"{t['n']}: letras não localizadas (cobertas ou cortadas), contraste medido na caixa inteira (conferir a olho)")
+                areas = []
+        grande = (t.get("fs") or 0) >= 24 or ((t.get("fs") or 0) >= 18.7 and (t.get("fw") or 400) >= 700)
+        minimo = 3.0 if grande else 4.5
+        razoes, fracas, ilegivel = [], [], 0  # `fracas`: inclui a pior parada dos degradês
         for k, trecho in enumerate(tintas):
-            atras = px
-            if len(tintas) > 1 and k < len(mascaras):
-                m = mascaras[k].crop(box).resize(meio)
-                atras = [p for p, v in zip(px, getattr(m, "get_flattened_data", m.getdata)()) if v]
-                if not atras:  # trecho sem letra visível (espaço, quebra de linha, texto cortado)
-                    continue
+            atras = areas[k] if areas else px
+            if not atras:  # trecho sem letra visível (espaço, quebra de linha, texto cortado)
+                continue
             atras = sorted(atras, key=lambda p: lum(*p))
             fundos = (atras[int(len(atras) * 0.02)], atras[int(len(atras) * 0.98)])
             pinturas = [f for f in trecho if f["t"] in "sg"]
@@ -98,18 +135,20 @@ def medir(peca, imagem, rel, pagina, escala=1, origem=None, mascaras=()):
             degrade = any(f["t"] == "g" for f in pinturas)
             for fundo in fundos:
                 r = [_razao([b + (v - b) * opacidade for b, v in zip(fundo, cor)], fundo) for cor in _compor(pinturas, fundo)]
-                razoes.append(max(r) if degrade else min(r))  # degradê só reprova se nem a melhor parada passa
+                razoes.append(max(r) if degrade else min(r))  # sem os pixels, degradê só reprova se nem a melhor parada passa
                 fracas.append(min(r))
+            if degrade and areas and pintado is not None:
+                ilegivel = max(ilegivel, _fracao_ilegivel(box, mascaras[k], pretos[k], pintado, im, opacidade, minimo))
         if not razoes:
             continue
         pior = min(razoes)
-        grande = (t.get("fs") or 0) >= 24 or ((t.get("fs") or 0) >= 18.7 and (t.get("fw") or 400) >= 700)
-        minimo = 3.0 if grande else 4.5
-        if pior >= minimo:
-            if min(fracas) < minimo:
-                rel.aviso("contraste", t["n"], f"{t['n']}: uma ponta do degradê tem contraste {min(fracas):.1f}:1 (mín {minimo:.1f}:1; conferir a leitura)")
+        if pior >= minimo and ilegivel <= 0.5:
+            if ilegivel > 0.05 or min(fracas) < minimo:
+                quanto = f" ({ilegivel:.0%} das letras)" if ilegivel > 0.05 else ""
+                rel.aviso("contraste", t["n"], f"{t['n']}: uma ponta do degradê tem contraste {min(fracas):.1f}:1{quanto} (mín {minimo:.1f}:1; conferir a leitura)")
             continue
-        if provisorio:
-            rel.aviso("contraste", t["n"], f"{t['n']}: contraste {pior:.1f}:1 sobre o IMAGEM_A_GERAR (cinza provisório); medir de novo com a foto")
+        medida = f"contraste {pior:.1f}:1" if pior < minimo else f"degradê com {ilegivel:.0%} das letras abaixo do mínimo,"
+        if any(area(t, p) > 0 for p in provisorios):
+            rel.aviso("contraste", t["n"], f"{t['n']}: {medida} sobre o IMAGEM_A_GERAR (cinza provisório); medir de novo com a foto")
         else:
-            rel.erro("contraste", t["n"], f"{t['n']}: contraste {pior:.1f}:1 sobre o fundo real (mín {minimo:.1f}:1; escurecer a área da foto ou trocar a foto)")
+            rel.erro("contraste", t["n"], f"{t['n']}: {medida} sobre o fundo real (mín {minimo:.1f}:1; escurecer a área da foto ou trocar a foto)")

@@ -20,8 +20,9 @@ Python 3.9+ and Node. Tested on macOS and Linux, not yet on Windows.
 
 ## Checks
 
-Always: colors inside the palette, forbidden colors, scrim, solid blocks over photos, story photo framing, and WCAG
-AA contrast of each text over the real photo. When the kit declares them: logo size and margin, text margin, spacing,
+Always: colors inside the palette, forbidden colors (a palette color with a usage restriction only warns), scrim,
+solid blocks over photos, story photo framing, and WCAG AA contrast of each text over the real photo, measured where
+the letters fall (a gradient fails when more than half of the letters are below the minimum). When the kit declares them: logo size and margin, text margin, spacing,
 full-bleed photo, solid bands. See `CHECKS` in `src/qamarca/kit.py`.
 
 Layout rules assume 1080 px wide boards, and layers follow naming conventions (`LOGO…`, `FOTO…`, `KIT` page).

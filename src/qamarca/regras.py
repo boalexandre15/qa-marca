@@ -172,6 +172,10 @@ def cores(peca, marca, rel):
             rel.erro("cor", lugar, f"cor PROIBIDA {h} em {lugar}: {motivo}")
         elif not any(perto(h, p) for p in marca.cores):
             rel.erro("cor", lugar, f"cor fora do kit {h} ({len(onde)}x) em {lugar}")
+        else:
+            for p, motivo in marca.condicionais.items():
+                if perto(h, p):
+                    rel.aviso("cor", lugar, f"cor com restrição {h} em {lugar}: {motivo} (o QA não confere o uso; conferir a olho)")
 
 
 def scrim_e_foto(peca, marca, rel):

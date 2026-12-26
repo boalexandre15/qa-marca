@@ -31,7 +31,8 @@ Se o `openpencil` não estiver no PATH, aponte com a variável `QA_MARCA_OPENPEN
 
 ## O que confere
 
-- Sempre: cores dentro da paleta, cor proibida (HEX citado numa restrição), scrim (opacidade, altura, curva),
+- Sempre: cores dentro da paleta, cor proibida (HEX citado numa restrição; se ele também está na paleta e a restrição
+  diz "nunca", "não" ou "evitar", sai aviso para conferir o uso), scrim (opacidade, altura, curva),
   bloco sólido sobre a foto, story com foto fora da tela cheia, contraste WCAG AA de cada texto sobre a foto real.
 - Só se o kit declarar: tamanho e margem do logo, margem do texto, respiro, foto sangrada, faixa sólida.
 
@@ -61,7 +62,10 @@ job, em "Enviar relatório do qa-marca".
 - Lê peças `.fig` pelo CLI `openpencil`. Outro formato precisa de um leitor que entregue a lista de camadas (`regras.py`).
 - Regras de layout valem para lâminas de 1080 px de largura, também em altura fora dos formatos usuais. Submarca é o
   kit `marca-nome` ou o que declara `brand.parent`; no caminho da peça, o nome dela precisa aparecer como palavra.
-- Contraste: o degradê só reprova quando nem a melhor parada passa (uma ponta fraca vira aviso); em texto de várias cores, cada tinta é medida onde as letras dela caem.
+- Contraste: o fundo é medido onde as letras caem (com 2 px de folga), não na caixa inteira, e cada tinta de um texto
+  de várias cores onde as dela caem. O degradê é medido ponto a ponto: reprova quando mais da metade das letras fica
+  abaixo do mínimo (uma ponta fraca vira aviso). Letras cobertas ou cortadas saem com aviso. Um `IMAGEM_A_GERAR`
+  só rebaixa a aviso o texto que está sobre ele.
 - Texto preenchido com imagem sai como aviso: o contraste dele não é medido. Convenções de nome: `LOGO…`, `FOTO…`, `IMAGEM_A_GERAR`,
   página `KIT` para componentes.
 
