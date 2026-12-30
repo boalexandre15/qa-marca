@@ -1,11 +1,11 @@
-"""qa-marca peca.fig --kit <pasta|brand.yaml|kit.zip> [--json]. Saída 0 = aprovado; 1 = há erro; 2 = não conferiu."""
+"""qa-marca peca.figcraft --kit <pasta|brand.yaml|kit.zip> [--json]. Saída 0 = aprovado; 1 = há erro; 2 = não conferiu."""
 import argparse
 import hashlib
 import json
 import os
 import sys
 
-from . import openpencil
+from . import figcraft
 from .cores import QAErro
 from .kit import carregar, marca_do_kit
 from .regras import Opcoes, conferir
@@ -13,7 +13,7 @@ from .regras import Opcoes, conferir
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="qa-marca", description=__doc__)
-    ap.add_argument("peca", help="arquivo .fig")
+    ap.add_argument("peca", help="arquivo .figcraft ou .fig")
     ap.add_argument("--kit", required=True)
     ap.add_argument("--ignorar", action="append", default=[])
     ap.add_argument("--descartar", action="append", default=[], help="página ou camada de topo com esta marca no começo ou no fim do nome é versão velha")
@@ -26,8 +26,8 @@ def main(argv=None):
             raise QAErro(f"o kit {marca.id} não tem cor em HEX")
         with open(a.peca, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
-        rel = conferir(openpencil.camadas(a.peca), marca, a.peca, Opcoes(ignorar=tuple(a.ignorar), descartar=tuple(a.descartar)),
-                       None if a.sem_contraste else openpencil.contraste_do_fig(a.peca))
+        rel = conferir(figcraft.camadas(a.peca), marca, a.peca, Opcoes(ignorar=tuple(a.ignorar), descartar=tuple(a.descartar)),
+                       None if a.sem_contraste else figcraft.contraste_do_fig(a.peca))
         if a.sem_contraste:
             rel.aviso("contraste", "", "contraste não medido (--sem-contraste)")
     except Exception as e:  # o que quer que falhe, o relatório sai dizendo que não conferiu

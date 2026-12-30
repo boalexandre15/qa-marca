@@ -1,4 +1,4 @@
-"""As duas peças de exemplo, de ponta a ponta. Precisa do CLI openpencil."""
+"""As duas peças de exemplo, de ponta a ponta. Precisa do figcraft-cli."""
 import contextlib
 import io
 import json
@@ -11,6 +11,7 @@ RAIZ = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, os.path.join(RAIZ, "src"))
 
 from qamarca.cli import main  # noqa: E402
+from qamarca import figcraft
 
 
 def rodar(peca):
@@ -20,7 +21,7 @@ def rodar(peca):
     return rc, json.loads(saida.getvalue())
 
 
-@unittest.skipUnless(shutil.which(os.environ.get("QA_MARCA_OPENPENCIL", "openpencil")), "sem o CLI openpencil")
+@unittest.skipUnless(shutil.which(figcraft._cli()), "sem o figcraft-cli")
 class TestExemplo(unittest.TestCase):
     def test_certa_passa(self):
         rc, rel = rodar("certa.fig")

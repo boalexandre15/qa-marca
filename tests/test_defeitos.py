@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(AQUI, "..", "src"))
 sys.path.insert(0, AQUI)
 
 from qamarca import Opcoes, QAErro, conferir, marca_do_kit  # noqa: E402
+from qamarca import figcraft
 from qamarca.cli import main  # noqa: E402
 from qamarca.kit import com_submarca, submarca, submarcas, submarcas_no_caminho  # noqa: E402
 from qamarca.regras import descartada  # noqa: E402
@@ -121,7 +122,7 @@ class TestSubmarcas(unittest.TestCase):
         self.assertEqual(achar("/p/Aurora/FORNO_AZUL/post.fig"), ["forno-azul"])
 
 
-@unittest.skipUnless(shutil.which(OP), "sem o CLI openpencil")
+@unittest.skipUnless(shutil.which(OP) and shutil.which(figcraft._cli()), "precisa do openpencil (estraga a peça) e do figcraft-cli (lê)")
 class TestNoArquivo(unittest.TestCase):
     """Cada caso parte da peça de exemplo aprovada, estraga de um jeito e confere o .fig de verdade."""
 
